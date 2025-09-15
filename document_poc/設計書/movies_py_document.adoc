@@ -1,0 +1,101 @@
+= movies.py 設計書
+
+== 概要
+
+「movies.py」は、TMDB APIから映画情報を取得し、PostgreSQLの「moviesテーブル」（映画情報を格納するテーブル）に直接登録するPythonスクリプトです。  
+概要（overview）が空の映画やアダルト映画（adult=True）は除外し、最大5000件まで登録します。
+
+== 主な機能
+
+- TMDB「人気映画」APIから映画情報をページ単位で取得
+- 各映画の詳細情報（上映時間）を個別APIで取得
+- 取得した映画情報をPostgreSQLの「moviesテーブル」に直接INSERT
+- 既存のmovie_idは重複登録しない（ON CONFLICT DO NOTHING）
+- 概要が空、またはアダルト映画は除外（概要から感情を分析するため）
+- 最大5000件まで登録（リクエスト回数の上限のため）
+
+== システム構成
+
+[plantuml]
+----
+@startuml
+actor User
+User -> movies.py : 実行
+movies.py -> TMDB API : 映画情報取得
+movies.py -> PostgreSQL : データ登録
+@enduml
+----
+
+== テーブル定義（movies）
+
+[cols="1,1,2", options="header"]
+|===
+| カラム名           | 型           | 説明
+
+| movie_id           | integer      | TMDB映画ID（主キー）
+| title              | varchar      | 日本語タイトル
+| original_title     | varchar      | 原題
+| duration           | integer      | 上映時間（分）
+| release_date       | date         | 公開日
+| poster_url         | varchar      | ポスター画像URL
+| rating             | float        | TMDB評価点数
+| overview           | text         | 概要
+| adult              | boolean      | アダルトフラグ
+| original_language  | varchar      | 作成国言語
+| emotion_status     | enum         | ステータス('処理前', '感情分析済み', '分析エラー')
+| created_at         | timestamp    | 登録日時
+| updated_at         | timestamp    | 更新日時
+|===
+
+== 主な処理フロー
+
+. 作業開始時刻を表示
+. PostgreSQLへ接続
+. ページごとにTMDB APIから映画情報を取得（最大5000件まで）
+.. 各映画について
+... 概要が空、またはadult=Trueの場合はスキップ
+... moviesテーブルにINSERT（すでに登録済みの映画はスキップ）
+. コミット・接続終了
+. 終了時刻を表示
+
+== 主要関数
+
+=== get_popular_movies(page)
+- 指定ページの人気映画リストをTMDB APIから取得
+- return：映画情報のリスト
+
+=== get_movie_runtime(movie_id)
+- 指定映画の上映時間（分）をTMDB APIから取得
+
+=== insert_movie_to_db(cur, movie)
+- 映画情報をmoviesテーブルにINSERT
+- release_dateが空の場合はNoneを登録(PostgreSQLのdate型エラー防止)
+- emotion_statusは「処理前」で固定(movie_emotionテーブルに登録した後に更新)
+
+== エラーハンドリング
+
+- TMDB APIレスポンスに"results"がない場合は空リストを返す
+- release_dateが空文字列の場合はNoneに変換し、PostgreSQLのdate型エラーを防止
+
+== 注意事項
+
+- TMDB APIの利用制限に注意（1秒間に40リクエストまで等）
+- 5000件取得には複数ページのAPI呼び出しが必要
+- DB接続情報・APIキーは適切に管理すること
+
+== 実行例
+
+[source,console]
+----
+$ python movies.py
+処理を開始：2025-01-01 12:00:00
+20件登録完了（1ページ目まで）
+...
+5000件登録完了（250ページ目まで）
+処理を終了：2025-01-01 12:30:00
+----
+
+== 参考
+
+- TMDB API ドキュメント: https://developer.themoviedb.org/reference/intro
+- psycopg2 ドキュメント: https://www.psycopg.org/docs/
